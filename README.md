@@ -11,6 +11,25 @@ GlobalEdge gives brokers one place to ask a question about financial news, SEC f
 3. **Prepare evidence.** The workflow collects tool observations, groups repeated passages, assigns chunk IDs, and groups price records by ticker and date. For the implemented latest-two-closes question pattern, code orders the distinct dates and computes the percentage change using the earlier close as the denominator.
 4. **Evaluate and reply.** A separate zero-shot judge configured as `gpt-6-luna` compares the answer with the retrieved evidence. The workflow logs the score, unsupported claims, chunk assessments, and warnings. The chat returns the same prepared answer that was evaluated. A low score is recorded for review. The broker can still receive the answer.
 
+## Two models in the final broker workflow
+
+| Role | Selected model | What the chart measures |
+| --- | --- | --- |
+| Broker-facing AI agent | GPT-4o mini | Answer relevance for the responses it generated across six prompting strategies |
+| Live LLM-as-a-judge | GPT-6 Luna, zero-shot | Groundedness scores it assigned to five saved answers after checking their evidence |
+
+### 1. GPT-4o mini generated the broker answers
+
+![Mean answer relevance for GPT-4o mini by strategy: zero-shot 4.22, one-shot 4.22, few-shot 4.44, zero-shot CoT 4.33, structured reasoning 4.22, tree of thought 4.33.](docs/ai-agent-results.png)
+
+All **54 GPT-4o mini generation experiments** matched a saved relevance judgment by experiment ID. Across the nine questions and six strategies, its answers averaged **4.30/5**. Few-shot had the highest observed mean at **4.44/5**. The offline relevance evaluator also used GPT-4o mini, so these are model-assigned relevance ratings. [Generated answers](data-tables/prompt_experiment_results.csv) · [Relevance ratings](data-tables/globaledge_judge_results.csv)
+
+### 2. GPT-6 Luna judged answers against their evidence
+
+![GPT-6 Luna zero-shot groundedness grades for cases 34, 21, 20, 19 and 17 were 4, 3, 3, 4 and 5.](docs/live-judge-results.png)
+
+The selected judge assigned a mean of **3.8/5** and identified **14 unsupported claims** across the five archived answers. For example, it flagged an arithmetic discrepancy in the Tesla case and identified claims about prices for which the judge received no price records. This chart describes the answers Luna graded. Measuring Luna’s own grading accuracy would require independent reference scores. The two charts use different questions and metrics. [Judge scores, reasons, and chunk assessments](data-tables/globaledge_groundedness_benchmark_results.csv)
+
 ## Final experiments
 
 | Experiment | Evidence in the export | What it measures |
@@ -24,6 +43,36 @@ GlobalEdge gives brokers one place to ask a question about financial news, SEC f
 The final groundedness matrix covers `gpt-4o-mini`, `gpt-5-mini`, `gpt-6.2-sol`, `gpt-5-nano`, and `gpt-6-luna`. The six stored variants are `ZERO_SHOT`, `ONE_SHOT`, `FEW_SHOT`, `ZERO_SHOT_COT`, `STRUCTURED_REASONING`, and `TREE_OF_THOUGHT`. The last two prompt the model to use a checklist or compare interpretations. To reproduce the final count, filter the groundedness CSV to those six uppercase labels. The other 56 rows are earlier pilot evaluations.
 
 The live configuration uses **Luna with zero-shot prompting**. One reason for this choice was its assessment of the saved Tesla answer. It identified a difference of $76.26 where the answer claimed $76.30, flagged missing price evidence, and recognized the age of the news relative to the evaluation date. The five cases support a pilot choice. They do not establish a universal ranking. Groundedness scores grade the underlying answers. A judge awarding higher scores can simply be more lenient. The export has no populated per-run dollar costs, so cost savings and a cheapest-model ranking remain unverified.
+
+## Final LLM-as-a-judge results
+
+### Groundedness scores by judge and prompt
+
+Each cell shows the mean groundedness score the judge assigned to the same five saved answers, on a 0–5 scale. Each judge evaluated the same evidence under six prompt variants. Differences show how strictly configurations scored these cases. Measuring judge accuracy would require independent reference judgments.
+
+| Judge model | Zero-shot | One-shot | Few-shot | Zero-shot CoT | Structured reasoning | Tree of thought |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| gpt-4o-mini | 5.0 | 4.8 | 4.6 | 5.0 | 4.6 | 5.0 |
+| gpt-5-mini | 4.6 | 4.6 | 4.6 | 4.6 | 4.6 | 4.6 |
+| gpt-6.2-sol | 3.8 | 4.0 | 3.8 | 4.2 | 4.0 | 4.0 |
+| gpt-5-nano | 4.4 | 4.6 | 4.4 | 4.6 | 4.4 | 4.4 |
+| gpt-6-luna | 3.8 | 4.0 | 4.2 | 4.0 | 4.0 | 3.6 |
+
+### Selected live judge · gpt-6-luna with zero-shot prompting
+
+| Archived case | Groundedness / 5 | Unsupported claims flagged | Relevant / retrieved chunks | Context precision |
+| --- | ---: | ---: | ---: | ---: |
+| rag-eval-34 | 4 | 1 | 6/8 | 75% |
+| rag-eval-21 | 3 | 6 | 6/13 | 46.2% |
+| rag-eval-20 | 3 | 5 | 7/16 | 43.8% |
+| rag-eval-19 | 4 | 2 | 2/17 | 11.8% |
+| rag-eval-17 | 5 | 0 | 2/8 | 25% |
+
+Across these five cases, Luna assigned a mean groundedness score of **3.8/5** and flagged **14 unsupported claims**. It marked **23 of 62** retrieved chunks relevant, giving **37.1% pooled context precision**. The arithmetic mean of the five case-level precision values is **40.3%**. Pooling gives more weight to cases with more retrieved chunks. [Full benchmark scores, reasons, and chunk assessments](data-tables/globaledge_groundedness_benchmark_results.csv)
+
+### Answer relevance
+
+The separate answer-relevance judge scored 256 generated responses on a 1–5 scale. It assigned **4 or 5 to 216 of 256 responses (84.4%)**, with a mean of **4.10/5**. The counts from lowest to highest score were 6, 6, 28, 133, and 83. This metric captures how directly an answer addressed the question. The groundedness benchmark above assesses whether retrieved evidence supported its claims. [Answer-relevance judgments](data-tables/globaledge_judge_results.csv)
 
 ## What the live tests showed
 
