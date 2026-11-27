@@ -1,120 +1,82 @@
-# GlobalEdge — Combined RAG and Evaluation (n8n)
+# GlobalEdge Brokerage | Market Intelligence and Evaluation
 
-An n8n workflow for a financial research assistant built for brokers at the fictional **GlobalEdge Brokerage**. It answers questions about stock prices, SEC 10-Q filings and recent financial news using retrieval-augmented generation (RAG). It also includes offline jobs that test models and prompts and benchmark LLM-as-a-judge evaluators.
+GlobalEdge gives brokers one place to ask a question about financial news, SEC filings, or historical prices and see the evidence behind the answer. In the project scenario, 400 brokers serve 180,000 clients. An individual broker can review roughly 15–20 of the 60–80 articles published during morning preparation. The proof of concept tests whether the system can retrieve a relevant disclosure, report the right figure and period, and give the broker a source to cite. First-week adoption and time savings remain business outcomes for a future pilot.
 
-The whole system is one importable file: [GlobalEdge — Combined RAG and Evaluation (SAFE JOB SELECTOR).json](<GlobalEdge — Combined RAG and Evaluation (SAFE JOB SELECTOR).json>).
+[Importable n8n workflow](<GlobalEdge — Combined RAG and Evaluation (SAFE JOB SELECTOR).json>) · [Data table exports](data-tables/) · [Lab table inventory](docs/data-table-inventory.png)
 
----
+## How a question becomes a sourced answer
 
-## What the workflow does
+1. **Ingest.** The form accepts the course price-summary CSV, financial-news CSV, and SEC filing PDF. Separate branches validate the records, write structured prices to the stock table, and embed news and filing passages into separate in-memory stores. The filing collection covers Alphabet, Amazon, Apple, and Tesla. Apple’s March 28, 2026 quarter is fiscal Q2.
+2. **Retrieve and answer.** The broker-facing agent uses the lab’s `gpt-4o-mini` configuration. It can look up prices by ticker or search up to eight passages per SEC or news tool call. Answers should identify the source, reporting period or publication date, and the relevant page or price records.
+3. **Prepare evidence.** The workflow collects tool observations, groups repeated passages, assigns chunk IDs, and groups price records by ticker and date. For the implemented latest-two-closes question pattern, code orders the distinct dates and computes the percentage change using the earlier close as the denominator.
+4. **Evaluate and reply.** A separate zero-shot judge configured as `gpt-6-luna` compares the answer with the retrieved evidence. The workflow logs the score, unsupported claims, chunk assessments, and warnings. The chat returns the same prepared answer that was evaluated. A low score is recorded for review. The broker can still receive the answer.
 
-The workflow has **three separate entry points**. Each one runs on its own.
+## Final experiments
 
-### 1. Form: data ingestion (`On form submission`)
-A form with three file uploads that loads the knowledge base:
+| Experiment | Evidence in the export | What it measures |
+| --- | --- | --- |
+| Answer generation | 270 records across 9 questions, 5 models, and 6 prompt strategies | How the generated response changes with the model and prompt |
+| Answer relevance | 256 saved relevance judgments | Whether a generated response addresses the question |
+| Relevance-judge benchmark | 333 saved judgments across three judge models, including 90 each in runs 1517, 1518, and 1519 | Agreement and repeatability when grading the same responses |
+| Groundedness-judge benchmark | 150 final combinations across 5 cases, 5 judges, and 6 prompt variants | How each judge evaluates the same saved answers and evidence |
+| Live RAG evaluation | 44 exported evaluations, including older runs | What the broker saw, which evidence was retrieved, and how the judge assessed it |
 
-| Form field | Expected file | What happens |
-|---|---|---|
-| **Stock Price details** | CSV with a `price_summary` column of the form `Date is …, ticker is …, name is …, Open is …, High is …, Low is …, Close is …, Volume is ….` | Parsed, validated, and **upserted into the `stock price details` Data Table**. Prices are not embedded. |
-| **SEC Filings** | Q1 2026 Form 10-Q PDFs (Alphabet, Amazon, Apple, Tesla) | Text extracted page by page, chunked by a custom code node, validated, embedded with OpenAI, and stored in the in-memory vector store `sec_filing` |
-| **Global News** | CSV of articles (`title, description, content, source, url, published_at, query`) | Cleaned, de-duplicated, tagged with tickers, validated (expects ~489 articles), embedded, and stored in the in-memory vector store `Global_News` |
+The final groundedness matrix covers `gpt-4o-mini`, `gpt-5-mini`, `gpt-6.2-sol`, `gpt-5-nano`, and `gpt-6-luna`. The six stored variants are `ZERO_SHOT`, `ONE_SHOT`, `FEW_SHOT`, `ZERO_SHOT_COT`, `STRUCTURED_REASONING`, and `TREE_OF_THOUGHT`. The last two prompt the model to use a checklist or compare interpretations. To reproduce the final count, filter the groundedness CSV to those six uppercase labels. The other 56 rows are earlier pilot evaluations.
 
-### 2. Chat: broker Q&A plus live evaluation (`When chat message received`)
-- An **AI Agent** (`gpt-5-mini`, with window memory) has three tools:
-  - `Get prices` reads from the stock price Data Table
-  - `SEC Store1` searches the 10-Q filings (top 8)
-  - `News Store1` searches the news (top 8)
-- After each answer, a **judge** (`gpt-4o-mini`) scores **groundedness** and **context precision** against the chunks that were retrieved.
-- `Calculate Evaluation Metrics` computes the metrics, and the row is saved to the `globaledge rag evaluations` Data Table.
-- The answer goes back to the chat through `Chat Reply`.
+The live configuration uses **Luna with zero-shot prompting**. One reason for this choice was its assessment of the saved Tesla answer. It identified a difference of $76.26 where the answer claimed $76.30, flagged missing price evidence, and recognized the age of the news relative to the evaluation date. The five cases support a pilot choice. They do not establish a universal ranking. Groundedness scores grade the underlying answers. A judge awarding higher scores can simply be more lenient. The export has no populated per-run dollar costs, so cost savings and a cheapest-model ranking remain unverified.
 
-### 3. Offline jobs (`Offline Jobs — Manual Start`)
-These are research and evaluation jobs. Pick **one** job in the `Offline Jobs — Select One Job` node by setting the `job` field:
+## What the live tests showed
 
-| `job` value | What it does | Cost |
-|---|---|---|
-| `NONE` | Nothing (the safe default) | free |
-| `QA` | Prompt experiments: 5 models × 6 prompting techniques × 9 questions (about 270 agent runs). Writes `prompt_experiment_results` / `prompt_experiment_errors` | **expensive** |
-| `RELEVANCE` | Legacy single-judge answer-relevance scoring of saved QA results with `gpt-4o-mini`. Writes `globaledge_judge_results` | moderate |
-| `BENCHMARK` | Three-judge benchmark (`gpt-4o-mini`, `gpt-5-mini`, `gpt-6.2-sol`) on a fixed set of 30 responses. Writes `globaledge_judge_benchmark_cases` / `globaledge_judge_benchmark_results` | moderate |
-| `CONSISTENCY` | Read-only. Compares saved benchmark run IDs `1299`, `1301`, `1303`. No LLM calls. Fails if those run IDs are not in the table | free |
+| Broker question | Observed result | Groundedness | Context precision |
+| --- | --- | --- | --- |
+| Apple R&D for the quarter ended March 28, 2026 | An early answer got the amount right but called the period Q1. The corrected answer cited page 76 and reported $11,419 million. | 3/5 on the initial run, 5/5 after correction | 2/8 on the corrected run |
+| Apple dividend authorized April 30 | Correctly returned $0.27 per share beginning with the Q3 payment. The judge flagged an inferred motive. | 4/5 | 3/8 |
+| Two Tesla automotive risks | Identified both risks. A detailed revenue-recognition claim needed the disclosure on page 98 in addition to the page 119 discussion. | 4/5 | 5/8 |
+| Apple leadership news | Retrieved the April 21 article and supported the headline, outlet, date, and summary. | 5/5 | 2/8 |
+| Apple AI-specific R&D | Returned the total and acknowledged that the retrieved disclosure supplied no AI-specific allocation. | 5/5 | 2/8 |
+| Latest two AAPL closing prices | An early answer reversed the records and reported −1.03%. The corrected calculation gave +1.04%, from April 17 ($270.23) to April 20 ($273.05). | 2/5 on the reversed answer, 5/5 after correction | N/A, price records only |
 
-> ⚠️ The exported file currently has `job` set to **`CONSISTENCY`**. Set it to `NONE` (or the job you want) before you click Execute.
+**Reading the metrics.** Groundedness scores material claims from 0 to 5 against supplied evidence. Context precision is relevant distinct SEC/news passages divided by all distinct SEC/news passages retrieved. A score of 2/8 means two passages helped answer the question. A fully grounded answer can still use only a small portion of the retrieved material. Price-only runs have no vector passages and record null precision. Retrieval recall requires a labeled set of all relevant documents and was outside this evaluation.
 
----
+## Run it in the lab
 
-## Repository contents
+1. Import the linked JSON into n8n. The project ran on self-hosted n8n 2.36.8. Select local OpenAI credentials for the chat and embedding nodes and verify access to the configured model IDs.
+2. In the original project, use the existing eight Data Tables. In another project, recreate their schemas from the CSV headers and the workflow’s column mappings, import the desired snapshots, and reselect the corresponding tables in the nodes. Table and credential references are local to an n8n project.
+3. Use the course originals for the ingestion form: `stock_price_details.csv`, `sec_filings_10q.pdf`, and `global_news.csv`. The exported stock table below uses structured columns. The form expects the original price-summary sentences. Populate the SEC and news stores before chat testing. Reingest the documents if the in-memory stores are cleared.
+4. Open chat and ask **“How much did Apple report in R&D expense for the quarter ended March 28, 2026?”** Check for $11,419 million and a supporting filing citation. For the tested price path, ask **“Using the two most recent AAPL closing-price records available, what was the percentage change from the earlier close to the later close? Show both dates, both prices, and the calculation.”**
+5. Inspect `Prepare Retrieved Evidence`, `Calculate Evaluation Metrics`, and `Chat Reply` within that execution. The corrected AAPL acceptance case returns +1.04%, zero unsupported claims, and `EVALUATED_PRICE_ONLY`.
 
-```
-.
-├── GlobalEdge — Combined RAG and Evaluation (SAFE JOB SELECTOR).json   # the n8n workflow
-└── data-tables/                                                         # CSV exports of the n8n Data Tables
-    ├── stock_prices.csv                          # ~7,480 price rows
-    ├── globaledge rag evaluations.csv            # chat groundedness / context-precision results
-    ├── prompt_experiment_results.csv             # QA job output
-    ├── prompt_experiment_errors.csv              # QA job errors (empty)
-    ├── globaledge_judge_results.csv              # RELEVANCE job output
-    ├── globaledge_judge_benchmark_cases.csv      # BENCHMARK input cases
-    └── globaledge_judge_benchmark_results.csv    # BENCHMARK output (used by CONSISTENCY)
-```
+### Offline jobs
 
-The raw source files for the form (10-Q PDFs, news CSV, price summary CSV) are **not** in this repo. You need to supply them yourself.
+The manual trigger uses the `job` value in **Offline Jobs — Select One Job**. The final export selects **JUDGE**. Starting that branch can issue 150 model calls. Open the CSVs directly to review the completed experiments.
 
----
+| Job | Purpose |
+| --- | --- |
+| QA | Generate answers across the question/model/prompt matrix. Its price tool references a separate lab workflow named **Get Stock Prices**. Rebind that dependency when moving instances. |
+| RELEVANCE | Score saved responses for answer relevance. |
+| BENCHMARK | Compare three relevance judges on selected responses. |
+| CONSISTENCY | Read saved relevance judgments for the configured run IDs 1517, 1518, and 1519. |
+| JUDGE | Select five eligible saved evaluations, build the full model/prompt matrix, validate the judge outputs, and save groundedness and context precision. |
 
-## Uploading to n8n
+New chat evaluations can change which five rows the selector chooses. The archived final groundedness case IDs are rag-eval-34, rag-eval-21, rag-eval-20, rag-eval-19, and rag-eval-17. Use the archived benchmark for the reported comparison.
 
-### Prerequisites
-- An n8n instance (n8n Cloud or self-hosted) recent enough to support **Data Tables** and the LangChain AI nodes.
-- An **OpenAI API key** with access to the models used: `gpt-5-mini`, `gpt-4o-mini`, and, for the offline jobs, `gpt-5-nano`, `gpt-6-luna`, `gpt-6.2-sol`, plus the default OpenAI embeddings model.
+## Data table inventory
 
-### Step 1: Import the workflow
-1. In n8n, open **Overview → Create Workflow** (or open an empty workflow).
-2. Click the **⋯** menu (top right) → **Import from File…** and pick the `.json` file from this repo.
-   *(Or open the JSON, copy all of it, and paste it onto the n8n canvas with Ctrl/Cmd+V.)*
-3. **Save** the workflow.
+CSV counts below exclude headers and include repeated or historical records where present.
 
-### Step 2: Create the OpenAI credential
-1. Go to **Credentials → Add credential → OpenAI**, paste your API key, and save.
-2. Open each node below and select your credential. The export points to a credential called `STJ` that won't exist on your instance.
-   - `Embeddings OpenAI`, `OpenAI Chat Model`, `OpenAI Chat Model1`
-   - `QA · Embeddings OpenAI`, `QA · OpenAI Chat Model`
-   - `Relevance · OpenAI Chat Model`
-   - `Benchmark · OpenAI Chat Model`, `Benchmark · OpenAI Chat Model1`, `Benchmark · OpenAI Chat Model2`
+| Export | Rows | Contents |
+| --- | ---: | --- |
+| [Stock prices](data-tables/stock_prices.csv) | 8,480 | 23 tickers and 1,523 distinct ticker/date pairs. Repeated records make deduplication important for comparisons. |
+| [Live RAG evaluations](<data-tables/globaledge rag evaluations.csv>) | 44 | Broker question, answer, retrieved passages, evaluation, and warnings |
+| [Groundedness benchmark](data-tables/globaledge_groundedness_benchmark_results.csv) | 206 | 150 final model/prompt/case combinations plus 56 pilot rows |
+| [Judge benchmark cases](data-tables/globaledge_judge_benchmark_cases.csv) | 79 | Saved candidate answers and case identifiers for relevance benchmarking |
+| [Judge benchmark results](data-tables/globaledge_judge_benchmark_results.csv) | 333 | Relevance judgments from repeated runs |
+| [Judge results](data-tables/globaledge_judge_results.csv) | 256 | Saved answer-relevance evaluations |
+| [Prompt experiment results](data-tables/prompt_experiment_results.csv) | 270 | Raw and cleaned model responses with strategy and question IDs |
+| [Prompt experiment errors](data-tables/prompt_experiment_errors.csv) | 0 | Header-only error export |
 
-### Step 3: Create the Data Tables
-Data Table IDs are tied to a project, so the IDs in the export will not resolve on your instance. In the **same project** as the workflow, go to **Data tables → Create** and create the tables below. Use the CSV headers in [data-tables/](data-tables/) as the schema. You can skip `id`, `createdAt` and `updatedAt` because n8n adds them.
+## Recommendations for the broker pilot
 
-| Data Table | Used by |
-|---|---|
-| `stock price details` | Upsert row(s) (form), Get prices / Get prices1 (chat agent tool) |
-| `globaledge rag evaluations` | Insert row1 (chat evaluation) |
-| `prompt_experiment_results` | QA · Results Storage, Relevance · Get row(s), Benchmark · Get row(s) |
-| `prompt_experiment_errors` | QA · Error Storage |
-| `globaledge_judge_results` | Relevance · Save Judge Results |
-| `globaledge_judge_benchmark_cases` | Benchmark · Upsert row(s) |
-| `globaledge_judge_benchmark_results` | Benchmark · Save Judge Benchmark Results, Consistency · Get row(s) |
+Measure time to a sourced pre-call answer, citation correctness, and first-week use. Test retrieval depth on both narrow lookups and broader risk questions before changing the default. Capture input and output usage per judge call, including retries, to estimate cost per evaluated answer. Expand testing to alternative question wording and missing-data cases before extending the price-calculation approach.
 
-To reuse the existing results, open a table and use **Import CSV** with the matching file from `data-tables/`. Then open **every Data Table node** listed above and select the correct table from the dropdown.
-
-### Step 4: Fix the external dependencies used by the QA job
-- **`QA · get_stock_prices`** calls a separate sub-workflow named **`Get Stock Prices`**, which is not in this repo. Either build a small sub-workflow (Execute Workflow Trigger with a `ticker` input → Data Table *Get* on `stock price details` filtered by ticker) and select it, or replace this tool with a Data Table tool like the chat agent's `Get prices`.
-- **`QA · Insert row`** points to a `stock_prices_details` table in a *different* project. Point it at `stock price details`.
-
-### Step 5: Load the data
-1. Open the **`On form submission`** node and copy the **Test URL** (or the Production URL once the workflow is active).
-2. Open the form in a browser and upload the price CSV, the 10-Q PDFs and the news CSV.
-3. Check that the `Validate Prices`, `Validate SEC Chunks` and `Validate News` nodes pass.
-
-> **Important:** the SEC and news stores are **in-memory vector stores**. They are lost whenever n8n restarts. Re-submit the form after each restart, before using the chat or running the `QA` job.
-
-### Step 6: Use it
-- **Chat:** click **Open chat** on the canvas, or activate the workflow and use the Chat Trigger's public URL. Example: *"How did Tesla's revenue change in Q1 2026, and what's the latest news on robotaxis?"* Each answer is scored and logged to `globaledge rag evaluations`.
-- **Offline jobs:** set `job` in `Offline Jobs — Select One Job`, then click **Execute Workflow**. Run **one job at a time**.
-
----
-
-## Notes and caveats
-- The chat pipeline is intentionally **not connected** to the offline benchmark, so normal chat use never starts expensive experiment runs.
-- The in-canvas sticky notes (`GUIDE · …`) contain the same guidance and warnings as this README.
-- Data coverage is limited: 10-Qs for **AAPL, AMZN, GOOGL, TSLA** (Q1 2026; Apple's fiscal Q2 ended Mar 28, 2026) and news from **April 17–22, 2026**. The agent is told to say when the data doesn't contain an answer.
+The repository supports team handoff and reproduction. The course deliverable is one business presentation PDF containing workflow screenshots, node configurations, execution evidence, findings, and recommendations.
